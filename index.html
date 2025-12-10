@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Stock Broker Client Dashboard</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root{
+      --bg:#0f1724; --card:#0b1220; --muted:#9aa7c7; --accent:#60a5fa; --success:#34d399;
+      --glass: rgba(255,255,255,0.03);
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:linear-gradient(180deg,#071122 0%, #0b1530 100%);color:#e6eef8;min-height:100vh;padding:24px}
+    .container{max-width:1100px;margin:0 auto}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+    h1{margin:0;font-size:20px}
+    .card{background:var(--card);border-radius:12px;padding:18px;box-shadow:0 6px 18px rgba(2,6,23,0.6);margin-bottom:16px}
+    .login{display:flex;gap:8px;align-items:center}
+    input[type="email"]{padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:var(--glass);color:inherit}
+    button{background:var(--accent);border:none;padding:8px 12px;border-radius:8px;color:#04263b;cursor:pointer;font-weight:600}
+    button.ghost{background:transparent;color:var(--muted);border:1px solid rgba(255,255,255,0.04)}
+    .row{display:flex;gap:16px}
+    .col{flex:1}
+    .stock-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+    .stock-card{background:rgba(255,255,255,0.02);padding:12px;border-radius:10px;display:flex;flex-direction:column;gap:6px}
+    .ticker{font-weight:700;font-size:16px}
+    .price{font-size:18px}
+    .muted{color:var(--muted);font-size:13px}
+    .subs {display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+    .tag{padding:6px 8px;border-radius:999px;background:rgba(255,255,255,0.03);font-weight:600;font-size:13px}
+    .subscribed{background:linear-gradient(90deg,#0ea5a5,#60a5fa);color:#00121a}
+    footer{margin-top:12px;color:var(--muted);font-size:13px}
+    .topline{display:flex;gap:12px;align-items:center}
+    .uinfo{background:rgba(255,255,255,0.02);padding:8px;border-radius:8px;font-size:14px}
+    .list {margin-top:8px}
+    .small{font-size:12px;color:var(--muted)}
+    .grid{display:grid;grid-template-columns:1fr 420px;gap:14px}
+    @media (max-width:900px){ .grid{grid-template-columns:1fr} }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Stock Broker Client Dashboard</h1>
+      <div id="loginArea" class="card login">
+        <input id="emailInput" type="email" placeholder="Enter email to login (e.g. you@site.com)" />
+        <button id="loginBtn">Login</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div>
+        <div class="card">
+          <div class="topline">
+            <div>
+              <div class="small">Logged in as</div>
+              <div id="userEmail" class="uinfo">Not logged in</div>
+            </div>
+            <div style="margin-left:auto;text-align:right">
+              <div class="small">Supported stocks</div>
+              <div class="muted">GOOG • TSLA • AMZN • META • NVDA</div>
+            </div>
+          </div>
+
+          <div style="margin-top:12px">
+            <strong>Your Subscriptions</strong>
+            <div id="userSubs" class="subs list"></div>
+            <div style="margin-top:12px">
+              <strong>Available Stocks</strong>
+              <div id="stockGrid" class="stock-list" style="margin-top:8px"></div>
+            </div>
+          </div>
+          <div style="margin-top:12px" class="small muted">
+            Tip: Open another tab, login as a different email, subscribe different stocks and watch updates sync across tabs.
+          </div>
+        </div>
+
+        <div id="activityLog" class="card">
+          <strong>Activity Log</strong>
+          <div id="logItems" class="small muted list" style="margin-top:8px"></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <strong>Live Prices</strong>
+          <div id="liveList" style="margin-top:10px"></div>
+          <div style="margin-top:12px" class="small muted">Prices update every second (simulated random walk)</div>
+        </div>
+
+        <div class="card">
+          <strong>Debug / Controls</strong>
+          <div style="margin-top:8px" class="small">
+            <button id="resetPrices" class="ghost">Reset Prices</button>
+            <button id="logout" class="ghost">Logout</button>
+          </div>
+          <div style="margin-top:10px" class="small muted">
+            Prices and subscriptions are stored in your browser's localStorage so tabs can share state.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="muted">Built with HTML + CSS + JS • Uses BroadcastChannel (or localStorage events) to sync between tabs</footer>
+  </div>
+
+  <script>
+    /*********
+     * Config & State
+     *********/
+    const SUPPORTED = ['GOOG','TSLA','AMZN','META','NVDA'];
+    const CHANNEL_NAME = 'stock_channel_v1';
+    const PRICE_KEY = 'stock_prices_v1';
+    const SUBS_KEY = 'user_subscriptions_v1'; // stores map email -> [tickers]
+    const LOG_KEY = 'activity_log_v1';
+
+    let currentUserEmail = null;
+    const bcSupported = typeof BroadcastChannel !== 'undefined';
+    const bc = bcSupported ? new BroadcastChannel(CHANNEL_NAME) : null;
+
+    /*********
+     * Helpers
+     *********/
+    function nowISO(){ return new Date().toLocaleTimeString(); }
+    function log(msg){
+      const logEl = document.getElementById('logItems');
+      const line = document.createElement('div');
+      line.textContent = [${nowISO()}] ${msg};
+      logEl.prepend(line);
+      // persist small log in localStorage (for cross-tab debugging)
+      const existing = JSON.parse(localStorage.getItem(LOG_KEY) || '[]');
+      existing.unshift([${nowISO()}] ${msg});
+      localStorage.setItem(LOG_KEY, JSON.stringify(existing.slice(0,40)));
+    }
+
+    /*********
+     * Price Model (random walk)
+     *********/
+    // Initialize prices if not present
+    function initPrices(){
+      let p = JSON.parse(localStorage.getItem(PRICE_KEY) || 'null');
+      if(!p){
+        p = {};
+        SUPPORTED.forEach(t => {
+          // initial base prices (approximate realistic numbers)
+          const base = ({GOOG:135.6,TSLA:210.4,AMZN:120.7,META:260.3,NVDA:420.9})[t] || 100;
+          p[t] = { price: +(base + (Math.random()-0.5)*10).toFixed(2), updated: Date.now() };
+        });
+        localStorage.setItem(PRICE_KEY, JSON.stringify(p));
+      }
+      return p;
+    }
+
+    function getPrices(){ return JSON.parse(localStorage.getItem(PRICE_KEY) || '{}'); }
+    function savePrices(prices, broadcast=true){
+      localStorage.setItem(PRICE_KEY, JSON.stringify(prices));
+      if(broadcast) broadcastPrices(prices);
+    }
+
+    // random walk step per second
+    function stepPrices(){
+      const prices = getPrices();
+      for(const t of SUPPORTED){
+        const p = prices[t].price;
+        // random percent move between -1% and +1.5%
+        const pct = (Math.random()*2.5 - 1) / 100;
+        let next = p * (1 + pct);
+        // small jitter for very small values
+        next = Math.max(0.01, Number(next.toFixed(2)));
+        prices[t] = { price: next, updated: Date.now() };
+      }
+      savePrices(prices, true);
+      updateLiveListUI(prices);
+    }
+
+    /*********
+     * Broadcast / Sync
+     *********/
+    function broadcastPrices(prices){
+      const msg = { type:'prices', prices, ts: Date.now() };
+      if(bcSupported){ bc.postMessage(msg); }
+      else {
+        // fallback: write to localStorage key so other tabs get storage event
+        localStorage.setItem('_broadcast_'+CHANNEL_NAME, JSON.stringify(msg));
+      }
+    }
+
+    function broadcastSubscriptionsForEmail(email){
+      const subs = getSubscriptions();
+      const msg = { type:'subs', email, subsForAll: subs, ts: Date.now() };
+      if(bcSupported) bc.postMessage(msg);
+      else localStorage.setItem('_broadcast_'+CHANNEL_NAME, JSON.stringify(msg));
+    }
+
+    // listen for incoming broadcasts
+    if(bcSupported){
+      bc.onmessage = (ev) => handleIncoming(ev.data);
+    } else {
+      window.addEventListener('storage', (ev) => {
+        if(ev.key === '_broadcast_'+CHANNEL_NAME && ev.newValue){
+          try { handleIncoming(JSON.parse(ev.newValue)); } catch(e){}
+        }
+      });
+    }
+
+    function handleIncoming(msg){
+      if(!msg || !msg.type) return;
+      if(msg.type === 'prices'){
+        // update local storage (to keep consistent)
+        localStorage.setItem(PRICE_KEY, JSON.stringify(msg.prices));
+        updateLiveListUI(msg.prices);
+        log('Received prices update from another tab');
+      } else if(msg.type === 'subs'){
+        // someone changed subscriptions
+        localStorage.setItem(SUBS_KEY, JSON.stringify(msg.subsForAll || {}));
+        refreshUserSubsUI();
+        log('Received subscription update from another tab');
+      }
+    }
+
+    /*********
+     * Subscriptions (per-email)
+     *********/
+    function getSubscriptions(){
+      return JSON.parse(localStorage.getItem(SUBS_KEY) || '{}');
+    }
+    function saveSubscriptions(obj, broadcast=true){
+      localStorage.setItem(SUBS_KEY, JSON.stringify(obj));
+      if(broadcast) broadcastSubscriptionsForEmail(currentUserEmail);
+    }
+    function toggleSubscription(email, ticker){
+      const subs = getSubscriptions();
+      subs[email] = subs[email] || [];
+      const idx = subs[email].indexOf(ticker);
+      if(idx === -1) subs[email].push(ticker);
+      else subs[email].splice(idx,1);
+      saveSubscriptions(subs, true);
+      log(${email} ${idx === -1 ? 'subscribed to' : 'unsubscribed from'} ${ticker});
+      refreshUserSubsUI();
+    }
+
+    /*********
+     * UI Rendering
+     *********/
+    function el(id){ return document.getElementById(id); }
+
+    function renderStockGrid(){
+      const container = el('stockGrid'); container.innerHTML = '';
+      const prices = getPrices();
+      SUPPORTED.forEach(ticker => {
+        const card = document.createElement('div'); card.className='stock-card';
+        const top = document.createElement('div');
+        top.innerHTML = <div class="ticker">${ticker}</div><div class="muted small">Price: <span class="priceVal">${prices[ticker].price.toFixed(2)}</span></div>;
+        const btn = document.createElement('button');
+        btn.textContent = 'Subscribe';
+        btn.onclick = () => {
+          if(!currentUserEmail){ alert('Please login with your email first'); return; }
+          toggleSubscription(currentUserEmail, ticker);
+          updateSubscriptionButtons();
+        };
+        card.appendChild(top);
+        card.appendChild(btn);
+        container.appendChild(card);
+      });
+      updateSubscriptionButtons();
+    }
+
+    function updateSubscriptionButtons(){
+      const buttons = document.querySelectorAll('#stockGrid .stock-card button');
+      const subs = getSubscriptions();
+      const mySubs = (currentUserEmail && subs[currentUserEmail]) || [];
+      document.querySelectorAll('#stockGrid .stock-card').forEach((card,i) => {
+        const ticker = SUPPORTED[i];
+        const btn = card.querySelector('button');
+        if(mySubs.includes(ticker)){
+          btn.textContent = 'Unsubscribe'; btn.classList.add('subscribed');
+        } else { btn.textContent = 'Subscribe'; btn.classList.remove('subscribed'); }
+      });
+      refreshUserSubsUI();
+    }
+
+    function refreshUserSubsUI(){
+      const container = el('userSubs'); container.innerHTML = '';
+      if(!currentUserEmail){ container.innerHTML = '<div class="muted">Please login to see subscriptions</div>'; return; }
+      const subs = getSubscriptions();
+      const mySubs = subs[currentUserEmail] || [];
+      if(mySubs.length === 0) { container.innerHTML = '<div class="muted">No subscriptions yet</div>'; return; }
+      mySubs.forEach(t => {
+        const tag = document.createElement('div'); tag.className='tag subscribed';
+        tag.textContent = t;
+        const unsub = document.createElement('button'); unsub.textContent='×'; unsub.style.marginLeft='8px';
+        unsub.style.border='none'; unsub.style.background='transparent'; unsub.style.color='inherit'; unsub.onclick = () => toggleSubscription(currentUserEmail,t);
+        tag.appendChild(unsub);
+        container.appendChild(tag);
+      });
+      updateSubscriptionButtons();
+    }
+
+    function updateLiveListUI(prices){
+      const live = el('liveList'); live.innerHTML = '';
+      for(const t of SUPPORTED){
+        const node = document.createElement('div'); node.className='stock-card'; node.style.display='flex'; node.style.alignItems='center'; node.style.justifyContent='space-between';
+        const left = document.createElement('div'); left.innerHTML = <div class="ticker">${t}</div><div class="muted small">Last: ${new Date(prices[t].updated).toLocaleTimeString()}</div>;
+        const right = document.createElement('div'); right.innerHTML = <div class="price">${prices[t].price.toFixed(2)}</div>;
+        node.appendChild(left); node.appendChild(right);
+        live.appendChild(node);
+      }
+      // Also update the small price values in stockGrid
+      document.querySelectorAll('#stockGrid .stock-card .priceVal').forEach((el,i) => {
+        const t = SUPPORTED[i];
+        el.textContent = prices[t].price.toFixed(2);
+      });
+    }
+
+    /*********
+     * Login/Logout
+     *********/
+    function setUser(email){
+      currentUserEmail = email;
+      el('userEmail').textContent = email || 'Not logged in';
+      if(email){
+        el('emailInput').value = email;
+        // ensure subscription map has an entry
+        const subs = getSubscriptions(); if(!subs[email]) { subs[email]=[]; saveSubscriptions(subs,false); }
+      }
+      renderStockGrid();
+      refreshUserSubsUI();
+    }
+
+    function logout(){
+      currentUserEmail = null;
+      el('userEmail').textContent = 'Not logged in';
+      renderStockGrid();
+      refreshUserSubsUI();
+      log('User logged out');
+    }
+
+    /*********
+     * Init & event wiring
+     *********/
+    function init(){
+      initPrices(); // ensure price record exists
+      const savedEmail = localStorage.getItem('last_user_email');
+      if(savedEmail) setUser(savedEmail);
+      renderStockGrid();
+      updateLiveListUI(getPrices());
+      // populate log from storage
+      const existingLog = JSON.parse(localStorage.getItem(LOG_KEY) || '[]');
+      existingLog.slice(0,40).forEach(m => {
+        const li = document.createElement('div'); li.textContent = m; el('logItems').appendChild(li);
+      });
+
+      // Wire UI
+      el('loginBtn').addEventListener('click', ()=>{
+        const v = el('emailInput').value.trim();
+        if(!v || !v.includes('@')) { alert('Please enter a valid email'); return; }
+        localStorage.setItem('last_user_email', v);
+        setUser(v);
+        log(${v} logged in);
+      });
+
+      el('logout').addEventListener('click', ()=>{
+        localStorage.removeItem('last_user_email');
+        logout();
+      });
+
+      el('resetPrices').addEventListener('click', ()=>{
+        localStorage.removeItem(PRICE_KEY);
+        initPrices();
+        const p = getPrices();
+        savePrices(p,true);
+        updateLiveListUI(p);
+        log('Prices reset by user');
+      });
+
+      // Start price steps every second
+      setInterval(stepPrices, 1000);
+
+      // Also refresh subscription UI when storage changes (another tab edited)
+      window.addEventListener('storage', (ev) => {
+        if(ev.key === SUBS_KEY){
+          refreshUserSubsUI();
+        }
+        if(ev.key === PRICE_KEY){
+          try{ const p = JSON.parse(ev.newValue); updateLiveListUI(p); }catch(e){}
+        }
+      });
+
+      // If BroadcastChannel receives a "subs" message, it will call handleIncoming which sets SUBS_KEY and calls refreshUserSubsUI
+    }
+
+    // start
+    init();
+
+    // When page is closed, close broadcast channel cleanly
+    window.addEventListener('beforeunload', () => { if(bc) bc.close(); });
+
+  </script>
+</body>
+</html>
